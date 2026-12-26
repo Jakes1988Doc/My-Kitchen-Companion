@@ -4,6 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kitchen Companion</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="theme-color" content="#2563eb">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Kitchen">
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -239,6 +248,8 @@ var FIREBASE_CONFIG={
   messagingSenderId:"634899586533",
   appId:"1:634899586533:web:3b16b5272131c60439230c"
 };
+/* Optional: your own recipe-link relay (see SETUP.md, "Recipe links"). Leave empty to use public relays. */
+var RECIPE_PROXY_URL="";
 </script>
 <div class="auth-screen" id="auth-screen">
   <div class="auth-box">
@@ -556,6 +567,13 @@ var FIREBASE_CONFIG={
     </div>
     <input type="file" id="imp-cam" accept="image/*" capture="environment" style="display:none">
     <input type="file" id="imp-file" accept="image/*,application/pdf,.pdf,.txt,text/plain" style="display:none">
+    <label style="margin-top:14px;">Or paste text</label>
+    <textarea id="imp-paste" rows="3" placeholder="Paste a recipe here. On iPhone, tap this box and choose Scan Text to read a recipe card with your camera." style="min-height:64px;margin-bottom:8px;"></textarea>
+    <button class="btn" id="imp-paste-btn" type="button" style="width:100%;">Fill the form from this text</button>
+    <label style="margin-top:14px;">Or import from a web link</label>
+    <input type="text" id="imp-url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://www.example.com/recipe" style="margin-bottom:8px;">
+    <button class="btn" id="imp-url-btn" type="button" style="width:100%;">Read recipe from link</button>
+    <p style="font-size:11px;color:var(--ink3);margin-top:6px;line-height:1.5;">Works with most recipe websites. The link goes through a relay service to fetch the page. If a site blocks it, copy the recipe text into the box above instead.</p>
     <img id="imp-thumb" class="imp-thumb" alt="" style="display:none">
     <div id="imp-status" class="imp-status"></div>
     <details class="imp-set" id="imp-set">
@@ -1989,8 +2007,8 @@ function impParseText(raw){
       if(!out.name&&l.length>2&&l.length<80&&!/^\d/.test(l))out.name=l;
     }else if(section==='ing'){
       if(l.length>60)continue;
-      l=l.replace(/\b(thsp|tosp|tbs)\b/ig,'tbsp').replace(/\btsp\b/ig,'tsp');
-      var m=l.match(/^[\u2022\-\*\u00b7]?\s*((?:\d+[\d\/.]*\s*(?:g|kg|ml|l|tsp|tbsp|tbs|thsp|tosp|cup|cups|oz|lb|pinch|cloves?|tins?|handfuls?|bunch(?:es)?|sprigs?|slices?|x)?\b)|(?:\d+\s*\/\s*\d+))\s*(.+)$/i);
+      l=l.replace(/\b(thsp|thap|tbap|tosp|tbs)\b/ig,'tbsp').replace(/(\d)\s*m[!|1I](?=\s)/g,'$1ml');
+      var m=l.match(/^[\u2022\-\*\u00b7]?\s*((?:\d+[\d\/.]*\s*(?:g|kg|ml|l|tsp|tbsp|tbs|thsp|thap|tbap|tosp|cup|cups|oz|lb|pinch|cloves?|tins?|handfuls?|bunch(?:es)?|sprigs?|slices?|x)?\b)|(?:\d+\s*\/\s*\d+))\s*(.+)$/i);
       if(m){out.ingredients.push(makeIng(m[2].replace(/^of\s+/i,''),m[1].trim(),impGuessCat(m[2])));}
       else{out.ingredients.push(makeIng(l.replace(/^[\u2022\-\*\u00b7]\s*/,''),'',impGuessCat(l)));}
     }else if(section==='steps'){
@@ -2000,6 +2018,53 @@ function impParseText(raw){
   }
   if(!out.ingredients.length&&!out.steps.length)throw new Error('Could not find a recipe in that. Try a clearer photo, or add an API key in Reading settings.');
   return out;
+}
+
+function impEnhance(dataUrl,target){
+  return new Promise(function(resolve,reject){
+    var img=new Image();
+    img.onload=function(){
+      var w0=img.naturalWidth,h0=img.naturalHeight;
+      var scale=target/Math.max(w0,h0);
+      if(scale>2.5)scale=2.5;
+      var w=Math.round(w0*scale),h=Math.round(h0*scale);
+      var c=document.createElement('canvas');c.width=w;c.height=h;
+      var ctx=c.getContext('2d');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);
+      ctx.imageSmoothingQuality='high';
+      ctx.drawImage(img,0,0,w,h);
+      /* estimate the lit background by blurring heavily (down then up) */
+      var sw=Math.max(8,Math.round(w/40)),sh=Math.max(8,Math.round(h/40));
+      var s=document.createElement('canvas');s.width=sw;s.height=sh;
+      var sctx=s.getContext('2d');sctx.imageSmoothingQuality='high';sctx.drawImage(c,0,0,sw,sh);
+      var b=document.createElement('canvas');b.width=w;b.height=h;
+      var bctx=b.getContext('2d');bctx.imageSmoothingEnabled=true;bctx.imageSmoothingQuality='high';bctx.drawImage(s,0,0,w,h);
+      var a=ctx.getImageData(0,0,w,h),bg=bctx.getImageData(0,0,w,h);
+      var da=a.data,db=bg.data,n=w*h,hist=new Array(256),i;
+      for(i=0;i<256;i++)hist[i]=0;
+      for(i=0;i<n;i++){
+        var p=i*4;
+        var g=0.299*da[p]+0.587*da[p+1]+0.114*da[p+2];
+        var l=0.299*db[p]+0.587*db[p+1]+0.114*db[p+2];
+        if(l<20)l=20;
+        var v=g/l*235;
+        if(v>255)v=255;
+        v=Math.round(v);
+        da[p]=v;hist[v]++;
+      }
+      /* stretch contrast: darkest 1.5% -> black, 230 -> white */
+      var cut=n*0.015,acc=0,lo=0;
+      for(i=0;i<256;i++){acc+=hist[i];if(acc>=cut){lo=i;break;}}
+      var hi=230;if(hi-lo<30)lo=Math.max(0,hi-30);
+      var lut=new Array(256);
+      for(i=0;i<256;i++){var t=(i-lo)/(hi-lo);if(t<0)t=0;if(t>1)t=1;lut[i]=Math.round(t*255);}
+      for(i=0;i<n;i++){var q=i*4,y=lut[da[q]];da[q]=y;da[q+1]=y;da[q+2]=y;da[q+3]=255;}
+      ctx.putImageData(a,0,0);
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror=function(){reject(new Error('That image could not be opened.'));};
+    img.src=dataUrl;
+  });
 }
 
 function impLoadTesseract(){
@@ -2070,6 +2135,7 @@ function impHandleFile(file){
   th.style.display='none';
 
   var work;
+  var srcData='';
   if(isTxt){
     work=impReadAsText(file).then(function(text){
       if(key){return impCallClaude(key,[{type:'text',text:impPrompt()+'\n\nSOURCE:\n'+text.slice(0,20000)}]);}
@@ -2085,6 +2151,7 @@ function impHandleFile(file){
     });
   }else{
     work=impReadAsDataURL(file).then(function(d){
+      srcData=d;
       return impShrinkImage(d,1600);
     }).then(function(jpeg){
       th.src=jpeg;th.style.display='block';
@@ -2094,8 +2161,11 @@ function impHandleFile(file){
           {type:'text',text:impPrompt()}
         ]);
       }
-      impStatus('Loading text recognition (first time takes a moment)...','info');
-      return impOcr(jpeg).then(function(text){return impParseText(text);});
+      impStatus('Cleaning up the photo...','info');
+      return impEnhance(srcData,2000).then(function(enh){
+        impStatus('Loading text recognition (first time takes a moment)...','info');
+        return impOcr(enh);
+      }).then(function(text){return impParseText(text);});
     });
   }
 
@@ -2123,6 +2193,232 @@ function impHandleFile(file){
     impSetKey('');impUpdateMode();impStatus('Key removed.','ok');
   });
   impUpdateMode();
+  document.getElementById('imp-paste-btn').addEventListener('click',function(){
+    if(impBusy)return;
+    var text=document.getElementById('imp-paste').value;
+    if(!text.trim()){impStatus('Paste or scan some recipe text first.','err');return;}
+    var key=impGetKey();
+    impSetBusy(true);impStatus('Reading your recipe...','info');
+    var w=key?impCallClaude(key,[{type:'text',text:impPrompt()+'\n\nSOURCE:\n'+text.slice(0,20000)}]):Promise.resolve().then(function(){return impParseText(text);});
+    w.then(function(r){
+      impFillForm(r);
+      impDone('Done. Check the details below, fix anything that looks off, then save.');
+    }).catch(impFail);
+  });
+})();
+
+
+/* ===== Import from a web link ===== */
+var UF_MAP={'\u00bd':0.5,'\u00bc':0.25,'\u00be':0.75,'\u2153':0.333,'\u2154':0.667,'\u215b':0.125};
+
+function impDecode(s){
+  s=String(s==null?'':s).replace(/<[^>]*>/g,' ');
+  var ta=document.createElement('textarea');
+  ta.innerHTML=s;
+  return ta.value.replace(/\s+/g,' ').trim();
+}
+
+function impIsoMins(v){
+  var m=String(v||'').match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/i);
+  if(!m)return 0;
+  return (parseInt(m[1]||0,10)*1440)+(parseInt(m[2]||0,10)*60)+parseInt(m[3]||0,10);
+}
+
+function impParseQty(s){
+  s=s.trim();
+  var m=null;
+  m=s.match(/^(\d+)\s*([\u00bd\u00bc\u00be\u2153\u2154\u215b])\s*/);
+  if(m)return {num:parseInt(m[1],10)+UF_MAP[m[2]],rest:s.slice(m[0].length)};
+  m=s.match(/^(\d+)\s+(\d+)\/(\d+)\s*/);
+  if(m)return {num:parseInt(m[1],10)+parseInt(m[2],10)/parseInt(m[3],10),rest:s.slice(m[0].length)};
+  m=s.match(/^(\d+)\/(\d+)\s*/);
+  if(m)return {num:parseInt(m[1],10)/parseInt(m[2],10),rest:s.slice(m[0].length)};
+  m=s.match(/^([\u00bd\u00bc\u00be\u2153\u2154\u215b])\s*/);
+  if(m)return {num:UF_MAP[m[1]],rest:s.slice(m[0].length)};
+  m=s.match(/^(\d+(?:\.\d+)?)\s*(?:-|\u2013|to)\s*\d+(?:\.\d+)?\s*/);
+  if(m)return {num:parseFloat(m[1]),rest:s.slice(m[0].length)};
+  m=s.match(/^(\d+(?:\.\d+)?)\s*/);
+  if(m)return {num:parseFloat(m[1]),rest:s.slice(m[0].length)};
+  return null;
+}
+
+var UNIT_RE=/^(g|kg|ml|l|cl|dl|tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lbs?|pounds?|pinch(?:es)?|cloves?|tins?|cans?|handfuls?|bunch(?:es)?|sprigs?|slices?|sticks?|packs?|packets?)\b\.?\s*(?:of\s+)?(.*)$/i;
+
+function impUnitName(u){
+  u=u.toLowerCase();
+  if(u.indexOf('teaspoon')===0)return 'tsp';
+  if(u.indexOf('tablespoon')===0)return 'tbsp';
+  if(u.indexOf('ounce')===0)return 'oz';
+  if(u==='lbs'||u.indexOf('pound')===0)return 'lb';
+  if(u==='cups')return 'cup';
+  return u;
+}
+
+function impIngFromString(text){
+  var t=impDecode(text);
+  if(!t)return null;
+  var q=impParseQty(t);
+  if(!q)return makeIng(t,'',impGuessCat(t));
+  var rest=q.rest,unit='';
+  var um=rest.match(UNIT_RE);
+  if(um){unit=impUnitName(um[1]);rest=um[2];}
+  rest=rest.replace(/^of\s+/i,'').trim();
+  if(rest.indexOf(',')>0)rest=rest.split(',')[0].trim();
+  if(!rest)rest=unit||t;
+  var numStr=String(parseFloat(q.num.toFixed(2)));
+  var tight=(unit==='g'||unit==='kg'||unit==='ml'||unit==='l'||unit==='cl'||unit==='dl');
+  var qty=numStr+(unit?(tight?unit:' '+unit):'');
+  return makeIng(rest,qty,impGuessCat(rest));
+}
+
+function impCollectSteps(v,out){
+  if(v==null)return;
+  if(typeof v==='string'){
+    var parts=v.indexOf('<')>=0?impDecode(v.replace(/<\/(p|li|div|br)>|<br\s*\/?>/gi,'\n')).split(/\n/):v.split(/\n/);
+    parts.forEach(function(p){
+      var s=impDecode(p).replace(/^\d+[.)]\s*/,'').replace(/^step\s*\d+[:.]?\s*/i,'');
+      if(s.length>2)out.push(s);
+    });
+    return;
+  }
+  if(v.length!==undefined){for(var i=0;i<v.length;i++)impCollectSteps(v[i],out);return;}
+  if(typeof v==='object'){
+    if(v.itemListElement){impCollectSteps(v.itemListElement,out);return;}
+    if(v.text){impCollectSteps(v.text,out);return;}
+    if(v.name){impCollectSteps(v.name,out);}
+  }
+}
+
+function impFirstInt(v){
+  var m=String(v==null?'':v).match(/\d+/);
+  return m?parseInt(m[0],10):0;
+}
+
+function impListify(v){
+  if(v==null)return [];
+  if(typeof v==='string')return v.split(',');
+  if(v.length!==undefined)return Array.prototype.slice.call(v);
+  return [String(v)];
+}
+
+function impMapRecipe(node){
+  var ings=[];
+  impListify(node.recipeIngredient||node.ingredients).forEach(function(s){
+    var ing=impIngFromString(typeof s==='string'?s:(s&&s.text)||'');
+    if(ing)ings.push(ing);
+  });
+  var steps=[];
+  impCollectSteps(node.recipeInstructions,steps);
+  var tags=[],seen={};
+  [].concat(impListify(node.recipeCategory),impListify(node.recipeCuisine),impListify(node.keywords)).forEach(function(t){
+    var s=impDecode(t);
+    if(s&&s.length<=24&&!seen[s.toLowerCase()]&&tags.length<4){seen[s.toLowerCase()]=1;tags.push(s);}
+  });
+  var prep=impIsoMins(node.prepTime),cook=impIsoMins(node.cookTime);
+  if(!prep&&!cook&&node.totalTime)cook=impIsoMins(node.totalTime);
+  return {
+    name:impDecode(node.name||''),
+    prepTime:prep,cookTime:cook,
+    servings:impFirstInt(impListify(node.recipeYield)[0])||2,
+    tags:tags,ingredients:ings,steps:steps
+  };
+}
+
+function impFindRecipe(data){
+  if(!data)return null;
+  if(data.length!==undefined){
+    for(var i=0;i<data.length;i++){var f=impFindRecipe(data[i]);if(f)return f;}
+    return null;
+  }
+  if(typeof data!=='object')return null;
+  var ty=data['@type'];
+  var isRec=(ty==='Recipe')||(ty&&ty.length!==undefined&&typeof ty!=='string'&&ty.indexOf('Recipe')>=0);
+  if(isRec)return data;
+  if(data['@graph'])return impFindRecipe(data['@graph']);
+  if(data.mainEntity)return impFindRecipe(data.mainEntity);
+  return null;
+}
+
+function impFetchTimeout(url,ms){
+  return new Promise(function(resolve,reject){
+    var done=false;
+    var timer=setTimeout(function(){if(!done){done=true;reject(new Error('timeout'));}},ms);
+    fetch(url).then(function(r){
+      if(done)return;
+      if(!r.ok){done=true;clearTimeout(timer);reject(new Error('HTTP '+r.status));return;}
+      r.text().then(function(txt){if(done)return;done=true;clearTimeout(timer);resolve(txt);},function(e){if(done)return;done=true;clearTimeout(timer);reject(e);});
+    },function(e){if(done)return;done=true;clearTimeout(timer);reject(e);});
+  });
+}
+
+function impProxyList(url){
+  var enc=encodeURIComponent(url),list=[];
+  if(typeof RECIPE_PROXY_URL!=='undefined'&&RECIPE_PROXY_URL){
+    list.push(RECIPE_PROXY_URL+(RECIPE_PROXY_URL.indexOf('?')<0?'?':'&')+'url='+enc);
+  }
+  list.push('https://api.allorigins.win/raw?url='+enc);
+  list.push('https://api.codetabs.com/v1/proxy/?quest='+enc);
+  return list;
+}
+
+function impFetchHtml(url){
+  var list=impProxyList(url);
+  var idx=0;
+  function next(){
+    if(idx>=list.length)return Promise.reject(new Error('Could not open that page. The site may block this, or the relay service is busy. Try again, or copy the recipe text into the paste box.'));
+    var u=list[idx++];
+    return impFetchTimeout(u,15000).then(function(html){
+      if(!html||html.length<300)return next();
+      return html;
+    },function(){return next();});
+  }
+  return next();
+}
+
+function impFromHtml(html,key){
+  var doc=new DOMParser().parseFromString(html,'text/html');
+  var scripts=doc.querySelectorAll('script[type="application/ld+json"]');
+  for(var i=0;i<scripts.length;i++){
+    var data=null;
+    try{data=JSON.parse(scripts[i].textContent);}catch(e){data=null;}
+    var node=impFindRecipe(data);
+    if(node){
+      var r=impMapRecipe(node);
+      if(r.name&&r.ingredients.length)return Promise.resolve(r);
+    }
+  }
+  /* no structured recipe: let Claude read the page text if a key is set */
+  if(key){
+    var kill=doc.querySelectorAll('script,style,nav,header,footer,noscript,svg,form,iframe');
+    for(var k=0;k<kill.length;k++){if(kill[k].parentNode)kill[k].parentNode.removeChild(kill[k]);}
+    var text=(doc.body?doc.body.textContent:'').replace(/\s+/g,' ').trim().slice(0,20000);
+    if(text.length>200){
+      return impCallClaude(key,[{type:'text',text:impPrompt()+'\n\nSOURCE (web page text):\n'+text}]);
+    }
+  }
+  return Promise.reject(new Error('No recipe data found on that page. Copy the recipe text into the paste box above instead.'));
+}
+
+(function(){
+  var btn=document.getElementById('imp-url-btn');
+  if(!btn)return;
+  btn.addEventListener('click',function(){
+    if(impBusy)return;
+    var url=document.getElementById('imp-url').value.trim();
+    if(!url){impStatus('Paste a recipe web address first.','err');return;}
+    if(!/^https?:\/\//i.test(url))url='https://'+url;
+    try{var u=new URL(url);if(!u.hostname||u.hostname.indexOf('.')<0)throw new Error('x');}
+    catch(e){impStatus('That does not look like a web address.','err');return;}
+    var key=impGetKey();
+    impSetBusy(true);impStatus('Opening the page...','info');
+    impFetchHtml(url).then(function(html){
+      impStatus('Reading the recipe...','info');
+      return impFromHtml(html,key);
+    }).then(function(r){
+      impFillForm(r);
+      impDone('Done. Check the details below, fix anything that looks off, then save.');
+    }).catch(impFail);
+  });
 })();
 
 updatePlan();renderRecipes();renderPantryItems();updateWorkflowIndicator('pantry');
