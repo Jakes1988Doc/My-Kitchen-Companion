@@ -579,7 +579,7 @@ var FIREBASE_CONFIG={
       <div><label>Base servings</label><input type="number" id="new-servings" placeholder="2"></div>
       <div><label>Tags</label><input type="text" id="new-tags" placeholder="Asian, quick..."></div>
     </div>
-    <label style="margin-top:14px;">Ingredients <span style="font-size:11px;color:var(--ink3);">(for base servings)</span></label>
+    <label style="margin-top:14px;">Ingredients <span style="font-size:11px;color:var(--ink3);">(for base servings &middot; tap one to edit it)</span></label>
     <div class="ing-row">
       <input type="text" id="ing-name" placeholder="Ingredient" style="margin-bottom:0;">
       <input type="text" id="ing-qty" placeholder="Qty" style="margin-bottom:0;max-width:65px;">
@@ -1770,7 +1770,11 @@ function renderAddedIngs(){
   newIngs.forEach(function(ing,idx){
     var pill=document.createElement('span');
     pill.className='ai';
-    pill.appendChild(document.createTextNode((ing.qty?ing.qty+' ':'')+ing.name));
+    var tx=document.createElement('span');
+    tx.textContent=(ing.qty?ing.qty+' ':'')+ing.name;
+    tx.style.cursor='pointer';
+    tx.setAttribute('data-edit',String(idx));
+    pill.appendChild(tx);
     var x=document.createElement('span');
     x.textContent='\u00d7';
     x.style.cssText='cursor:pointer;color:var(--ink3);margin-left:3px;padding:0 2px;';
@@ -1780,7 +1784,20 @@ function renderAddedIngs(){
   });
 }
 document.getElementById('added-ings').addEventListener('click',function(e){
-  var idx=e.target&&e.target.getAttribute?e.target.getAttribute('data-idx'):null;
+  var tg=e.target;
+  var ed=(tg&&tg.getAttribute)?tg.getAttribute('data-edit'):null;
+  if(ed!==null&&ed!==''){
+    var ing=newIngs.splice(parseInt(ed,10),1)[0];
+    if(ing){
+      document.getElementById('ing-name').value=ing.name;
+      document.getElementById('ing-qty').value=ing.qty||'';
+      document.getElementById('ing-cat').value=ing.cat||'pantry';
+      renderAddedIngs();
+      document.getElementById('ing-name').focus();
+    }
+    return;
+  }
+  var idx=(tg&&tg.getAttribute)?tg.getAttribute('data-idx'):null;
   if(idx!==null&&idx!==''){newIngs.splice(parseInt(idx,10),1);renderAddedIngs();}
 });
 
@@ -1972,7 +1989,8 @@ function impParseText(raw){
       if(!out.name&&l.length>2&&l.length<80&&!/^\d/.test(l))out.name=l;
     }else if(section==='ing'){
       if(l.length>60)continue;
-      var m=l.match(/^[\u2022\-\*\u00b7]?\s*((?:\d+[\d\/.]*\s*(?:g|kg|ml|l|tsp|tbsp|cup|cups|oz|lb|pinch|cloves?|tins?|x)?\b)|(?:\d+\s*\/\s*\d+))\s*(.+)$/i);
+      l=l.replace(/\b(thsp|tosp|tbs)\b/ig,'tbsp').replace(/\btsp\b/ig,'tsp');
+      var m=l.match(/^[\u2022\-\*\u00b7]?\s*((?:\d+[\d\/.]*\s*(?:g|kg|ml|l|tsp|tbsp|tbs|thsp|tosp|cup|cups|oz|lb|pinch|cloves?|tins?|handfuls?|bunch(?:es)?|sprigs?|slices?|x)?\b)|(?:\d+\s*\/\s*\d+))\s*(.+)$/i);
       if(m){out.ingredients.push(makeIng(m[2].replace(/^of\s+/i,''),m[1].trim(),impGuessCat(m[2])));}
       else{out.ingredients.push(makeIng(l.replace(/^[\u2022\-\*\u00b7]\s*/,''),'',impGuessCat(l)));}
     }else if(section==='steps'){
