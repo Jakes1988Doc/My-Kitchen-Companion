@@ -2230,9 +2230,9 @@ function cloudSchedule(){
 }
 
 function cloudFlush(){
-  if(!CLOUD.uid)return Promise.resolve();
+  if(!CLOUD.uid)return Promise.resolve(false);
   clearTimeout(CLOUD.timer);CLOUD.timer=null;
-  if(CLOUD.busy){CLOUD.again=true;return Promise.resolve();}
+  if(CLOUD.busy){CLOUD.again=true;return Promise.resolve(true);}
   var base=userRef();
   var ops=[],cur={};
   recipes.forEach(function(r){
@@ -2243,7 +2243,7 @@ function cloudFlush(){
   Object.keys(CLOUD.synced).forEach(function(id){if(!(id in cur))ops.push({t:'del',id:id});});
   var meta=JSON.stringify([STAPLES,pantryItems,CLOUD.kitchen]);
   var metaChanged=(meta!==CLOUD.meta);
-  if(!ops.length&&!metaChanged)return Promise.resolve();
+  if(!ops.length&&!metaChanged)return Promise.resolve(true);
   CLOUD.busy=true;
   var chain=Promise.resolve();
   for(var i=0;i<ops.length;i+=400){
@@ -2264,10 +2264,12 @@ function cloudFlush(){
   return chain.then(function(){
     CLOUD.synced=cur;CLOUD.meta=meta;CLOUD.busy=false;
     if(CLOUD.again){CLOUD.again=false;cloudFlush();}
+    return true;
   },function(err){
     CLOUD.busy=false;CLOUD.again=false;
     toast('Could not save to your account. Check your connection; we will retry on your next change.',true);
     if(window.console)console.error(err);
+    return false;
   });
 }
 
@@ -2316,42 +2318,51 @@ function downloadBackup(){
   $('acct-status').textContent='Backup downloaded ('+recipes.length+' recipes).';
 }
 
-function restoreBackup(file){
-  if(!file)return;
+function acctStatus(msg,bad){
   var st=$('acct-status');
+  st.textContent=msg;
+  st.style.color=bad?'#b91c1c':'var(--teal)';
+}
+
+function restoreBackup(file,inputEl){
   var fr=new FileReader();
-  fr.onerror=function(){st.textContent='Could not read that file.';};
+  fr.onerror=function(){acctStatus('Could not read that file. Save it to "On My iPhone" in Files and try again.',true);};
   fr.onload=function(){
-    var d;
-    try{d=JSON.parse(String(fr.result));}catch(e){st.textContent='That file is not a valid backup.';return;}
-    var list=(d&&d.recipes&&d.recipes.length!==undefined)?d.recipes:null;
-    if(!list){st.textContent='No recipes found in that file.';return;}
-    var have={};
-    recipes.forEach(function(r){have[String(r.name).toLowerCase()]=1;});
-    var usedIds={};
-    recipes.forEach(function(r){usedIds[r.id]=1;});
-    var added=0,skipped=0,bad=0,nextId=Date.now();
-    list.forEach(function(r){
-      if(!r||!r.name||!r.ingredients||r.ingredients.length===undefined){bad++;return;}
-      if(have[String(r.name).toLowerCase()]){skipped++;return;}
-      var copy=JSON.parse(JSON.stringify(r));
-      if(typeof copy.id!=='number'||usedIds[copy.id]){copy.id=nextId++;}
-      usedIds[copy.id]=1;have[String(copy.name).toLowerCase()]=1;
-      if(!copy.steps)copy.steps=[];
-      if(!copy.tags)copy.tags=[];
-      recipes.push(copy);added++;
-    });
-    if(d.staples&&d.staples.length!==undefined){
-      d.staples.forEach(function(s){if(STAPLES.indexOf(s)<0)STAPLES.push(s);});
-      saveStaples();
+    try{
+      var d;
+      try{d=JSON.parse(String(fr.result));}catch(e){acctStatus('That file is not a valid backup (it could not be read as JSON).',true);return;}
+      var list=(d&&d.recipes&&d.recipes.length!==undefined)?d.recipes:null;
+      if(!list){acctStatus('No recipes found in that file.',true);return;}
+      var have={},usedIds={};
+      recipes.forEach(function(r){have[String(r.name).toLowerCase()]=1;usedIds[r.id]=1;});
+      var added=0,skipped=0,bad=0,nextId=Date.now();
+      list.forEach(function(r){
+        if(!r||!r.name||!r.ingredients||r.ingredients.length===undefined){bad++;return;}
+        if(have[String(r.name).toLowerCase()]){skipped++;return;}
+        var copy=JSON.parse(JSON.stringify(r));
+        if(typeof copy.id!=='number'||usedIds[copy.id]){copy.id=nextId++;}
+        usedIds[copy.id]=1;have[String(copy.name).toLowerCase()]=1;
+        if(!copy.steps)copy.steps=[];
+        if(!copy.tags)copy.tags=[];
+        recipes.push(copy);added++;
+      });
+      if(d.staples&&d.staples.length!==undefined){
+        d.staples.forEach(function(s){if(STAPLES.indexOf(s)<0)STAPLES.push(s);});
+      }
+      if(d.pantry&&d.pantry.length!==undefined){
+        d.pantry.forEach(function(p){if(pantryItems.indexOf(p)<0)pantryItems.push(p);});
+      }
+      renderRecipes();renderPantryItems();updatePlan();
+      var summary='Added '+added+' recipe'+(added===1?'':'s')+(skipped?(', skipped '+skipped+' duplicate'+(skipped===1?'':'s')):'')+(bad?(', ignored '+bad+' unreadable'):'')+'.';
+      acctStatus(summary+' Saving to your account...',false);
+      cloudFlush().then(function(ok){
+        if(ok){acctStatus(summary+' Saved to your account.',false);}
+        else{acctStatus(summary+' BUT saving to your account failed. Check the Firestore rules and your connection, then restore again.',true);}
+      });
+    }catch(e){
+      acctStatus('Restore failed: '+(e&&e.message?e.message:'unknown error'),true);
     }
-    if(d.pantry&&d.pantry.length!==undefined){
-      d.pantry.forEach(function(p){if(pantryItems.indexOf(p)<0)pantryItems.push(p);});
-      savePantry();
-    }
-    saveData();
-    renderRecipes();renderPantryItems();updatePlan();
-    st.textContent='Added '+added+' recipe'+(added===1?'':'s')+(skipped?(', skipped '+skipped+' duplicate'+(skipped===1?'':'s')):'')+(bad?(', ignored '+bad+' unreadable'):'')+'.';
+    if(inputEl){try{inputEl.value='';}catch(e2){}}
   };
   fr.readAsText(file);
 }
@@ -2369,7 +2380,12 @@ function restoreBackup(file){
   $('acct-signout').addEventListener('click',signOutNow);
   $('acct-backup').addEventListener('click',downloadBackup);
   $('acct-restore-btn').addEventListener('click',function(){$('acct-restore').click();});
-  $('acct-restore').addEventListener('change',function(){var f=this.files&&this.files[0];this.value='';restoreBackup(f);});
+  $('acct-restore').addEventListener('change',function(){
+    var f=this.files&&this.files[0];
+    if(!f){acctStatus('No file was selected.',true);return;}
+    acctStatus('Reading '+f.name+' ('+Math.round(f.size/1024)+' KB)...',false);
+    restoreBackup(f,this);
+  });
   $('auth-retry').addEventListener('click',function(){if(CLOUD.uid)startSession({uid:CLOUD.uid,email:CLOUD.email});});
   window.addEventListener('pagehide',function(){if(CLOUD.timer)cloudFlush();});
   document.addEventListener('visibilitychange',function(){if(document.hidden&&CLOUD.timer)cloudFlush();});
